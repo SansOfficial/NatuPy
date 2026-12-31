@@ -1,10 +1,10 @@
 import * as T from './three.module.min.js';
-import {createRunner} from './body.js';
+import {createSurface} from './body.js';
 
 const $=id=>document.getElementById(id);
 const canvas=$('view'), plot=$('plot'), ctx=plot.getContext('2d');
 const scene=new T.Scene(), camera=new T.PerspectiveCamera(30,1,10,5000);
-let body;
+const body=createSurface(scene,camera);
 let renderer;
 function error(message){
   $('error').textContent=message;
@@ -19,27 +19,19 @@ try{
   throw e;
 }
 renderer.setPixelRatio(Math.min(2,devicePixelRatio));
-renderer.shadowMap.enabled=true;
-renderer.shadowMap.type=T.PCFSoftShadowMap;
 scene.add(new T.HemisphereLight(0xfff7f2,0xc2cfde,1.24));
 function lamp(x,y,z,col,power){
   const l=new T.DirectionalLight(col,power);
   l.position.set(x,y,z).multiplyScalar(200);scene.add(l);return l;
 }
-const key=lamp(-4,6,5,0xfff4ea,2.18);
-key.castShadow=true;
-key.shadow.mapSize.set(1536,1536);
-Object.assign(key.shadow.camera,{left:-680,right:680,top:740,bottom:-740,near:200,far:3400});
-key.shadow.camera.updateProjectionMatrix();
-key.shadow.normalBias=1.6;
-key.shadow.bias=-.00025;
+lamp(-4,6,5,0xfff4ea,2.18);
 lamp(2,2,-3,0xd9f2ff,3.3);
 lamp(3,0,3,0xd5e3ff,.76);
 
-let yaw=.62, pitch=.07, zoom=1, playing=!matchMedia('(prefers-reduced-motion: reduce)').matches;
-let locked=false, action='run', motion='run',clip,frame=0,series,range,dirty=true,lastTime=0,request=0,timer;
+let yaw=.62, pitch=.18, zoom=1, playing=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+let locked=false, motion='run',clip,frame=0,series,range,dirty=true,lastTime=0,request=0,timer;
 function updateView(){
-  const r=Math.max(2110,1230/camera.aspect)/zoom;
+  const r=Math.max(1020,835/camera.aspect)/zoom;
   camera.position.set(r*Math.sin(yaw)*Math.cos(pitch),r*Math.sin(pitch),r*Math.cos(yaw)*Math.cos(pitch));
   camera.lookAt(0,0,0);
   dirty=true;
@@ -68,7 +60,7 @@ function lock(value){
 }
 $('lock').onclick=()=>lock(!locked);
 function setView(a,reset=false){
-  yaw=Number(a);pitch=.07;
+  yaw=Number(a);pitch=.18;
   if(reset) zoom=1;
   activate('views','view',a);
   updateView();
@@ -108,12 +100,12 @@ for(const id of ['points','deform']) $(id).onchange=()=>{dirty=true};
 
 function drawPlot(){
   const w=plot.clientWidth,h=plot.clientHeight;
-  const X=i=>35+(w-42)*i/clip.frames.length, Y=y=>h/2-y/range*(h/2-13);
+  const X=i=>46+(w-53)*i/clip.frames.length, Y=y=>h/2-y/range*(h/2-13);
   ctx.clearRect(0,0,w,h);ctx.font='11px monospace';ctx.textAlign='right';
   for(const y of [range,0,-range]){
-    ctx.fillStyle='#62718c';ctx.fillText(y,30,Y(y)+4);
+    ctx.fillStyle='#62718c';ctx.fillText(y,41,Y(y)+4);
     ctx.strokeStyle='#dfe6f0';ctx.lineWidth=1;
-    ctx.beginPath();ctx.moveTo(35,Y(y));ctx.lineTo(w-7,Y(y));ctx.stroke();
+    ctx.beginPath();ctx.moveTo(46,Y(y));ctx.lineTo(w-7,Y(y));ctx.stroke();
   }
   const colors=['#3957d8','#008d87'];
   series.forEach((values,s)=>{
@@ -133,18 +125,16 @@ function sample(values){
   const i=Math.floor(frame);
   return T.MathUtils.lerp(values[i],values[(i+1)%values.length],frame-i);
 }
-let seconds=0;
 function tick(now){
   const elapsed=Math.min((now-lastTime)/1000,.1);
   lastTime=now;
   if(clip && (playing||dirty)){
     const frames=clip.frames;
-    if(playing) seconds+=elapsed*Number($('speed').value);
     if(playing) frame=(frame+elapsed*clip.fps*Number($('speed').value))%frames.length;
     const i=Math.floor(frame), a=frames[i],b=frames[(i+1)%frames.length];
     const current=a.slice(0,4).map((v,k)=>T.MathUtils.lerp(v,b[k],frame-i));
     current.push(a[4].map((v,k)=>T.MathUtils.lerp(v,b[4][k],frame-i)));
-    body.update(current,$('deform').checked,$('points').checked,locked,action,frame,seconds);
+    body.update(current,$('deform').checked,$('points').checked,locked);
     renderer.render(scene,camera);
     $('time').value=frame;fill($('time'));
     $('clock').textContent=(frame/clip.fps).toFixed(2)+' s';
@@ -155,7 +145,6 @@ function tick(now){
 }
 
 function load(delay=0){
-  if(!body)return;
   $('softVal').value=Number($('softness').value).toFixed(2);
   $('dampVal').value=Number($('damping').value).toFixed(2);
   fill($('softness'));fill($('damping'));
@@ -175,7 +164,7 @@ function load(delay=0){
       if(ticket!==request)return;
       if(!clip) $('volume').replaceChildren(...data.volumes.map(v=>new Option(v+' mL',v,false,v===volume)));
       if(!clip||clip.frames.length!==data.frames.length)frame=0;
-      clip=data;action=motion;
+      clip=data;
       body.setup(clip,volume);
       $('time').max=clip.frames.length-.01;
       series=[0,1].map(side=>clip.frames.map(f=>f[4][(clip.tip+19*side)*3+1]));
@@ -202,12 +191,5 @@ $('reset').onclick=()=>{
 };
 resize();
 playback(playing);
-$('status').textContent='正在载入角色';
-try{
-  body=await createRunner(scene);
-  load();
-  requestAnimationFrame(tick);
-}catch(e){
-  error('角色加载失败，请重新启动演示后刷新页面。');
-  console.error(e);
-}
+load();
+requestAnimationFrame(tick);
