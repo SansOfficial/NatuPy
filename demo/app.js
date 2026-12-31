@@ -4,7 +4,7 @@ import {createSurface} from './body.js';
 const $=id=>document.getElementById(id);
 const canvas=$('view'), plot=$('plot'), ctx=plot.getContext('2d');
 const scene=new T.Scene(), camera=new T.PerspectiveCamera(30,1,10,5000);
-const body=createSurface(scene,camera);
+let body;
 let renderer;
 function error(message){
   $('error').textContent=message;
@@ -19,21 +19,21 @@ try{
   throw e;
 }
 renderer.setPixelRatio(Math.min(2,devicePixelRatio));
-scene.add(new T.HemisphereLight(0xfff7f2,0xc2cfde,1.24));
+scene.add(new T.HemisphereLight(0xf4f7ff,0xc2cfde,.82));
 function lamp(x,y,z,col,power){
   const l=new T.DirectionalLight(col,power);
   l.position.set(x,y,z).multiplyScalar(200);scene.add(l);return l;
 }
-lamp(-4,6,5,0xfff4ea,2.18);
+lamp(-3,5,4,0xfff7f1,2.1);
 lamp(2,2,-3,0xd9f2ff,3.3);
-lamp(3,0,3,0xd5e3ff,.76);
+lamp(3,0,3,0xd5e3ff,.63);
 
-let yaw=.62, pitch=.18, zoom=1, playing=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+let yaw=.62, pitch=.042, zoom=1, playing=!matchMedia('(prefers-reduced-motion: reduce)').matches;
 let locked=false, motion='run',clip,frame=0,series,range,dirty=true,lastTime=0,request=0,timer;
 function updateView(){
-  const r=Math.max(1020,835/camera.aspect)/zoom;
-  camera.position.set(r*Math.sin(yaw)*Math.cos(pitch),r*Math.sin(pitch),r*Math.cos(yaw)*Math.cos(pitch));
-  camera.lookAt(0,0,0);
+  const r=Math.max(1450,1140/camera.aspect)/zoom;
+  camera.position.set(r*Math.sin(yaw)*Math.cos(pitch),r*Math.sin(pitch)-26,r*Math.cos(yaw)*Math.cos(pitch));
+  camera.lookAt(0,-26,0);
   dirty=true;
 }
 function resize(){
@@ -60,7 +60,7 @@ function lock(value){
 }
 $('lock').onclick=()=>lock(!locked);
 function setView(a,reset=false){
-  yaw=Number(a);pitch=.18;
+  yaw=Number(a);pitch=.042;
   if(reset) zoom=1;
   activate('views','view',a);
   updateView();
@@ -145,6 +145,7 @@ function tick(now){
 }
 
 function load(delay=0){
+  if(!body)return;
   $('softVal').value=Number($('softness').value).toFixed(2);
   $('dampVal').value=Number($('damping').value).toFixed(2);
   fill($('softness'));fill($('damping'));
@@ -186,10 +187,18 @@ $('reset').onclick=()=>{
   motion='run';frame=0;
   $('volume').value=400;$('support').value='bra';
   $('softness').value=$('damping').value=$('speed').value=1;
-  $('points').checked=$('deform').checked=true;
+  $('points').checked=false;
+  $('deform').checked=true;
   lock(false);setView(.62,true);load();
 };
 resize();
 playback(playing);
-load();
-requestAnimationFrame(tick);
+$('status').textContent='正在载入人体灰模';
+try{
+  body=await createSurface(scene,camera);
+  load();
+  requestAnimationFrame(tick);
+}catch(e){
+  error('人体灰模加载失败，请重启本地演示后刷新。');
+  console.error(e);
+}

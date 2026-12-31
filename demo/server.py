@@ -17,7 +17,7 @@ from natupy import AT_REST, POINTS, VOLUMES_ML, SwayModel, drive_from_poses
 FPS = 60
 CYCLES = {"run": 44, "walk": 68, "twist": 108, "stop": 144}
 STATIC = {"/": "index.html", "/style.css": "style.css", "/app.js": "app.js", "/body.js": "body.js",
-          "/runner.glb": "runner.glb",
+          "/torso.glb": "torso.glb",
           "/loaders/GLTFLoader.js": "node_modules/three/examples/jsm/loaders/GLTFLoader.js",
           "/utils/BufferGeometryUtils.js": "node_modules/three/examples/jsm/utils/BufferGeometryUtils.js",
           "/three.module.min.js": "node_modules/three/build/three.module.min.js",
@@ -92,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_error(400, "Invalid motion parameters")
             mime = "application/json"
         elif url.path == "/health":
-            data, mime = b"NatuPy-local-2", "text/plain"
+            data, mime = b"NatuPy-local-3", "text/plain"
         elif url.path in STATIC:
             path = HERE / STATIC[url.path]
             data, mime = path.read_bytes(), MIME[path.suffix]
@@ -118,7 +118,7 @@ if __name__ == "__main__":
     if args.open:
         try:
             with urlopen(base + "health", timeout=1) as r:
-                if r.read(32) == b"NatuPy-local-2":
+                if r.read(32) == b"NatuPy-local-3":
                     webbrowser.open(base)
                     sys.exit()
         except OSError:

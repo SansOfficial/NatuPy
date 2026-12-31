@@ -15,7 +15,7 @@
 </header>
 <main>
   <section id="stage" aria-label="三维模型">
-    <canvas id="view" aria-label="灰色形变曲面，拖动旋转，滚轮缩放"></canvas>
+    <canvas id="view" aria-label="人体半身灰模，拖动旋转，滚轮缩放"></canvas>
     <div class="toolbar">
       <div class="views group" id="views">
         <button data-view="0">正面</button><button data-view="0.62" class="on">斜侧</button><button data-view="1.57">侧面</button>
@@ -51,17 +51,18 @@
     </div>
     <div class="section toggles">
       <label class="row">网格形变<input type="checkbox" id="deform" checked></label>
-      <label class="row">表面测点 <span>19 × 2</span><input type="checkbox" id="points" checked></label>
+      <label class="row">表面测点 <span>19 × 2</span><input type="checkbox" id="points"></label>
     </div>
     <div class="section data">
       <div class="row"><h2>垂直位移</h2><span class="unit">mm</span></div>
       <div class="legend"><span>左侧 N3</span><span>右侧 N3</span></div>
       <canvas id="plot" aria-label="一周期内左右测点相对胸廓的垂直位移曲线"></canvas>
       <div class="row">左侧峰峰值 <output id="span">—</output></div>
-      <small>白心测点标出两侧 N3。曲线显示原始位移，灰色曲面按相邻测点插值。</small>
+      <small>曲线显示两侧 N3 的原始位移。打开表面测点，白心标记对应 N3。</small>
     </div>
   </aside>
 </main>
+<script type="importmap">{"imports":{"three":"/three.module.min.js"}}</script>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

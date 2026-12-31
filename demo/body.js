@@ -1,118 +1,110 @@
 import * as T from './three.module.min.js';
+import {GLTFLoader} from './loaders/GLTFLoader.js';
 
-const {PI, sin, cos, exp} = Math;
 const smooth = (a,b,x) => T.MathUtils.smoothstep(x,a,b);
-const columns=192, rows=100, bottom=-122, top=152;
-const rowHeight=(top-bottom)/rows;
 
-// Closed, rounded test surface in millimetres. The square lattice is attached
-// to the reference geometry so movement remains visible even without markers.
-function surfaceGeometry(){
-  const geometry=new T.BufferGeometry();
-  const vertices=[],uv=[],indices=[];
-  function ring(y,rx,rz){
-    const start=vertices.length/3;
-    for(let i=0;i<columns;i++){
-      const a=2*PI*i/columns;
-      vertices.push(rx*sin(a),y,rz*cos(a));
-      // Mirror the lattice at the back so UVs agree across the front seam.
-      uv.push(Math.min(i,columns-i)/columns,(y-bottom)/(top-bottom));
-      if(start){
-        const k=start+i, next=start+(i+1)%columns;
-        indices.push(k-columns,next-columns,k,next-columns,next,k);
-      }
-    }
-  }
-  for(let j=0;j<=rows;j++){
-    const y=bottom+j*rowHeight;
-    const edge=Math.max(0,12-Math.min(y-bottom,top-y));
-    const radius=12-Math.sqrt(144-edge*edge);
-    ring(y,151-radius,77-radius);
-  }
-  for(const start of [0,rows*columns]){
-    const center=vertices.length/3;
-    vertices.push(0,start?top:bottom,0);
-    uv.push(0,start?1:0);
-    for(let i=0;i<columns;i++){
-      const k=start+i, next=start+(i+1)%columns;
-      if(start)indices.push(center,k,next);
-      else indices.push(center,next,k);
-    }
-  }
-  geometry.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
-  geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
-  geometry.setIndex(indices);
-  return geometry;
+// Volumes choose a visual blend of four MakeHuman shapes. NatuPy still
+// receives the unmodified library volume and returns millimetre offsets.
+function blendShape(shapes,volume){
+  const spans=[100,200,400,984.55];
+  const i=volume<=200?0:volume<=400?1:2;
+  const t=(volume-spans[i])/(spans[i+1]-spans[i]);
+  const a=shapes[i],b=shapes[i+1];
+  const result=new Float32Array(a.length);
+  for(let j=0;j<a.length;j++)result[j]=T.MathUtils.lerp(a[j],b[j],t);
+  return result;
 }
 
-function surfaceMaterial(){
-  const material=new T.MeshStandardMaterial({color:0xaab2bf,roughness:.65});
-  material.onBeforeCompile=shader=>{
-    shader.vertexShader='varying vec2 coords;\n'+shader.vertexShader.replace(
-      '#include <uv_vertex>', '#include <uv_vertex>\ncoords=uv;');
-    shader.fragmentShader='varying vec2 coords;\n'+shader.fragmentShader.replace(
-      '#include <color_fragment>', `
-      #include <color_fragment>
-      vec2 cell=coords*vec2(48.,16.);
-      vec2 distancePx=abs(fract(cell+.5)-.5)/max(fwidth(cell),vec2(.0001));
-      float line=1.-smoothstep(.0,.85,min(distancePx.x,distancePx.y));
-      float fade=smoothstep(0.,.055,min(coords.y,1.-coords.y));
-      diffuseColor.rgb*=1.-.30*line*fade;`);
-  };
-  return material;
+function bindSurface(reference,neutral,rest,tip){
+  const perSide=rest.length/2;
+  // Follow the most anterior part of the bust as the rest shape changes.
+  const peak=new T.Vector3(0,0,-Infinity);
+  for(let i=0;i<reference.length;i+=3){
+    const x=reference[i],y=reference[i+1],z=reference[i+2];
+    if(x>45&&x<130&&y>-100&&y<75&&z>peak.z)peak.set(x,y,z);
+  }
+  const scale=peak.x/rest[tip][0];
+  const pins=rest.map(([x,y,z],k)=>{
+    const side=k<perSide?1:-1;
+    const targetX=x*scale;
+    const targetY=y-rest[tip][1]+peak.y;
+    const targetZ=z-rest[tip][2]+peak.z;
+    let best=Infinity,index;
+    for(let i=0;i<reference.length;i+=3){
+      const vx=reference[i],vy=reference[i+1],vz=reference[i+2];
+      if(side*vx<0||Math.abs(vx)>166||vz<15)continue;
+      const d=(vx-targetX)**2+(vy-targetY)**2+.35*(vz-targetZ)**2;
+      if(d<best){best=d;index=i}
+    }
+    return index;
+  });
+  // Fade the displacement across the sternum and into the rib cage.
+  // Vertices on the neck, upper arms, back and waist stay in the rest pose.
+  const weights=[];
+  for(let i=0;i<reference.length;i+=3){
+    const x=reference[i],y=reference[i+1],z=reference[i+2];
+    // Use the same anatomical attachment across sizes. A world-height
+    // cutoff would pin the lower pole when the larger shapes hang lower.
+    const lateral=Math.abs(neutral[i]), height=neutral[i+1], depth=neutral[i+2];
+    const fade=smooth(0,58,lateral)*(1-smooth(103,164,lateral))*
+      smooth(19,128,depth)*smooth(-116,-37,height)*(1-smooth(29,142,height));
+    if(fade<=0)continue;
+    const influence=[];
+    let total=0;
+    const first=x>0?0:perSide;
+    for(let k=first;k<first+perSide;k++){
+      const p=pins[k];
+      const d=(x-reference[p])**2+(y-reference[p+1])**2+(z-reference[p+2])**2;
+      const w=Math.exp(-d/(2*32**2));
+      if(w>.0001){influence.push(3*k,w);total+=w}
+    }
+    if(!total)continue;
+    for(let j=1;j<influence.length;j+=2)influence[j]*=fade/total;
+    weights.push([i,influence]);
+  }
+  return {pins,weights};
 }
 
-export function createSurface(scene,camera){
+export async function createSurface(scene,camera){
+  const gltf=await new GLTFLoader().loadAsync('/torso.glb');
+  const source=gltf.scene.getObjectByName('Torso').geometry;
+  const base=source.attributes.position.array;
+  const shapes=source.morphAttributes.position.map(
+    attr=>base.map((v,i)=>(v+attr.array[i])*1000));
+  shapes.splice(2,0,base.map(v=>v*1000));
+
   const root=new T.Group();
   scene.add(root);
-  const geometry=surfaceGeometry();
-  const surface=new T.Mesh(geometry,surfaceMaterial());
-  root.add(surface);
+  const geometry=new T.BufferGeometry();
+  geometry.setIndex(source.index);
+  geometry.setAttribute('position',new T.BufferAttribute(shapes[2].slice(),3));
+  geometry.setAttribute('color',source.attributes.color);
+  const material=new T.MeshStandardMaterial({
+    color:0xb6bcc6,roughness:.8,metalness:0,vertexColors:true
+  });
+  const mesh=new T.Mesh(geometry,material);
+  root.add(mesh);
   const {position}=geometry.attributes;
-  const base=position.array.slice();
-  const reference=base.slice();
-  const ball=new T.SphereGeometry(1,20,14);
+  const ball=new T.SphereGeometry(1,18,12);
   const colors=[0x3957d8,0x008d87].map(color=>new T.MeshBasicMaterial({color}));
   const white=new T.MeshBasicMaterial({color:0xffffff});
   const markers=new T.Group();
   root.add(markers);
-  let weights;
+  let weights,reference;
 
   function setup({rest,tip},volume){
-    const perSide=rest.length/2;
-    const size=Math.cbrt(volume/400);
-    const depth=rest[tip][2]-77*cos(.68);
-    const width=.415+.08*(size-1);
-    // Two smooth lobes on a common support. The original N3 depth sets the
-    // profile, while the library's 38 samples drive the local motion.
-    for(let j=0;j<=rows;j++){
-      const y=bottom+j*rowHeight;
-      const falloff=exp(-(((y-rest[tip][1])/(y<rest[tip][1]?49:75)/Math.sqrt(size))**2));
-      for(let i=0;i<columns;i++){
-        const a=2*PI*(i>columns/2?i-columns:i)/columns;
-        const local=exp(-(((a-.68)/width)**2))+exp(-(((a+.68)/width)**2));
-        const p=(j*columns+i)*3;
-        const offset=depth*local*falloff*smooth(0,34,Math.min(y-bottom,top-y));
-        reference[p]=base[p]+.21*offset*sin(a);
-        reference[p+2]=base[p+2]+offset;
-      }
-    }
+    reference=blendShape(shapes,volume);
     position.array.set(reference);
     geometry.computeBoundingSphere();
+    const bound=bindSurface(reference,shapes[2],rest,tip);
+    weights=bound.weights;
     markers.clear();
-    // Project from the thorax axis to the closest matching surface angle.
-    const pins=rest.map(([x,y,z],k)=>{
-      const j=Math.round((y-bottom)/rowHeight);
-      const angle=Math.atan2(x,z);
-      let best=Infinity,index;
-      for(let i=0;i<columns;i++){
-        const v=j*columns+i;
-        const d=Math.abs(Math.atan2(position.getX(v),position.getZ(v))-angle);
-        if(d<best){best=d;index=v}
-      }
+    const perSide=rest.length/2;
+    bound.pins.forEach((p,k)=>{
       const main=k%perSide===tip;
       const dot=new T.Mesh(ball,colors[Math.floor(k/perSide)]);
-      dot.scale.setScalar(main?5:2.55);
+      dot.userData.index=p/3;
+      dot.scale.setScalar(main?6:3.25);
       if(main){
         const core=new T.Mesh(ball,white);
         core.scale.setScalar(.57);
@@ -120,25 +112,7 @@ export function createSurface(scene,camera){
         dot.add(core);
       }
       markers.add(dot);
-      return index;
     });
-    weights=[];
-    for(let i=0;i<columns*(rows+1);i++){
-      const x=position.getX(i),y=position.getY(i),z=position.getZ(i);
-      const fade=smooth(0,65,Math.min(top-y,y-bottom))*smooth(-14,55,z);
-      if(!fade)continue;
-      let total=0;
-      const influence=[];
-      pins.forEach((v,k)=>{
-        const d=(x-position.getX(v))**2+(y-position.getY(v))**2+(z-position.getZ(v))**2;
-        const w=exp(-d/(2*31**2));
-        if(w>.0001){influence.push(k*3,w);total+=w}
-      });
-      if(!total)continue;
-      for(let j=1;j<influence.length;j+=2)influence[j]*=fade/total;
-      weights.push([i*3,influence]);
-    }
-    markers.children.forEach((dot,k)=>dot.userData.index=pins[k]);
   }
 
   const normal=new T.Vector3(),facing=new T.Quaternion();
